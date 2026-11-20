@@ -44,6 +44,17 @@ describe("auth cookies on middleware responses", () => {
     for (const cookie of state.cookies) expect(response.cookies.get(cookie.name)).toMatchObject({ name: cookie.name, value: cookie.value, ...cookie.options });
   });
 
+  it.each([
+    ["/login?next=%2Fplans", "/plans"],
+    ["/login?next=https%3A%2F%2Foutside.example", "/dashboard"],
+    ["/register?next=%2Fplans", "/dashboard"],
+  ])("continues an existing authenticated session from %s only to an allowed destination", async (path, destination) => {
+    state.claims = { sub: "user-id", email: "customer@example.com" };
+    const response = await updateSession(new NextRequest(`https://example.com${path}`));
+    expect(response.headers.get("location")).toBe(`https://example.com${destination}`);
+    expect(response.cookies.get(state.cookies[0].name)?.maxAge).toBe(0);
+  });
+
   it.each(["/tools", "/api/gallery"])("preserves cookies on banned account response for %s", async (path) => {
     state.claims = { sub: "user-id", email: "customer@example.com" };
     state.banned = true;

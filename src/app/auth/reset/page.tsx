@@ -2,6 +2,7 @@
 import { useAppTranslation } from "@/components/i18n/AppLanguageProvider";
 import { useState } from "react";
 import { browserClient } from "@/lib/supabase/client";
+import { AUTH_CALLBACK_PATH, rememberCallbackDestination } from "@/lib/auth/post-login-destination";
 
 export default function ResetPage() {
   const { t } = useAppTranslation();
@@ -12,8 +13,9 @@ export default function ResetPage() {
 
   async function request() {
     setLoading(true); setError(null);
+    rememberCallbackDestination(null);
     const { error } = await browserClient().auth.resetPasswordForEmail(email, {
-      redirectTo: `${location.origin}/auth/callback`,
+      redirectTo: `${location.origin}${AUTH_CALLBACK_PATH}`,
     });
     setLoading(false);
     if (error) setError(error.message); else setSent(true);

@@ -1,4 +1,5 @@
 import { isInternalOwner, isInternalPath } from "@/lib/security/internalAccess";
+import { DASHBOARD_PATH, postLoginDestination } from "@/lib/auth/post-login-destination";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -61,8 +62,10 @@ export async function updateSession(request: NextRequest) {
     return withSessionCookies(NextResponse.redirect(url));
   }
   if ((path === "/login" || path === "/register") && userId) {
+    const destination = path === "/login" ? postLoginDestination(request.nextUrl.searchParams) : DASHBOARD_PATH;
     const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
+    url.pathname = destination;
+    if (url.searchParams.has("next")) url.searchParams.delete("next");
     return withSessionCookies(NextResponse.redirect(url));
   }
   return response;

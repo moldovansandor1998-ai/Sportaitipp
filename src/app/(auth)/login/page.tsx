@@ -2,6 +2,7 @@
 import { useAppTranslation } from "@/components/i18n/AppLanguageProvider";
 import { useState } from "react";
 import { browserClient } from "@/lib/supabase/client";
+import { AUTH_CALLBACK_PATH, PLANS_PATH, postLoginDestination, rememberCallbackDestination } from "@/lib/auth/post-login-destination";
 
 export default function LoginPage() {
   const { t } = useAppTranslation();
@@ -15,14 +16,16 @@ export default function LoginPage() {
     const { error } = await browserClient().auth.signInWithPassword({ email, password });
     setLoading(false);
     if (error) setMsg(error.message);
-    else location.href = "/dashboard";
+    else location.href = postLoginDestination(location.search);
   }
 
   async function google() {
-    await browserClient().auth.signInWithOAuth({
+    rememberCallbackDestination(postLoginDestination(location.search) === PLANS_PATH ? "oauth" : null);
+    const { error } = await browserClient().auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: `${location.origin}/auth/callback` },
+      options: { redirectTo: `${location.origin}${AUTH_CALLBACK_PATH}` },
     });
+    if (error) rememberCallbackDestination(null);
   }
 
   return (

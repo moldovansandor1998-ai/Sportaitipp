@@ -2,6 +2,7 @@
 import { useAppTranslation } from "@/components/i18n/AppLanguageProvider";
 import { useState } from "react";
 import { browserClient } from "@/lib/supabase/client";
+import { AUTH_CALLBACK_PATH, rememberCallbackDestination } from "@/lib/auth/post-login-destination";
 
 export default function RegisterPage() {
   const { t } = useAppTranslation();
@@ -17,16 +18,20 @@ export default function RegisterPage() {
   async function register() {
     if (!terms || !privacy || !age) { setMsg(t("Az elfogadások és a nagykorúsági nyilatkozat kötelező.")); return; }
     setLoading(true); setMsg(null);
-    const { error } = await browserClient().auth.signUp({
+    const { data, error } = await browserClient().auth.signUp({
       email, password,
       options: {
-        emailRedirectTo: `${location.origin}/auth/callback`,
+        emailRedirectTo: `${location.origin}${AUTH_CALLBACK_PATH}`,
         data: { terms_accepted: true, privacy_accepted: true, age_verified: true },
       },
     });
     setLoading(false);
     if (error) setMsg(error.message);
-    else setDone(true);
+    else {
+      // Supabase may return a synthetic user with empty identities for a duplicate.
+      if (data.user?.identities?.length) rememberCallbackDestination("signup");
+      setDone(true);
+    }
   }
 
   if (done) {
