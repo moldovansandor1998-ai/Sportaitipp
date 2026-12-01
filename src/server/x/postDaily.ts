@@ -59,6 +59,43 @@ const fanvuePrompts = [
   "Fanvue-n megmutatom a folytatást. Ha írsz, ott válaszolok. 🖤",
 ] as const;
 
+// Language follows the immutable Creator character, not its public display name.
+const germanCharacterId = "05274aae-99fa-4352-9181-519f25a54963";
+const germanCaptions = [
+  "Was ist dir an diesem Foto zuerst aufgefallen? 👀",
+  "Wenn dieses Foto einen Titel hätte, wie würde er lauten? ✨",
+  "Sag mir in einem Wort, welche Stimmung das Bild für dich hat. 🤍",
+  "Welches Detail ist dir im Kopf geblieben? 😉",
+  "Was würdest du mir zu diesem Foto sagen, wenn wir uns gegenüber säßen?",
+  "Manche Fotos brauchen keine Erklärung. Findest du auch? 🖤",
+  "Gefällt dir diese Stimmung oder darf es beim nächsten Mal ganz anders sein?",
+  "Was wäre dein erster Gedanke, wenn du mich hier zum ersten Mal siehst? ✨",
+  "Wie würdest du die Geschichte hinter diesem Foto erzählen?",
+  "Neugierig, was außerhalb des Bildes passiert? 😉",
+  "Ich wollte diesen Moment festhalten. Was siehst du darin? 🤍",
+  "Was für ein Lied würdest du zu diesem Foto spielen? 🎶",
+  "Welches Emoji passt für dich zu diesem Bild?",
+  "Ich mag Fotos, die Raum für Fantasie lassen. Was stellst du dir vor?",
+  "Ein ehrliches Kompliment oder ein frecher Spruch? Du entscheidest. 😏",
+  "Manchmal reicht ein Bild. Was sagt dir dieses hier? ✨",
+  "Was würdest du schreiben, wenn ich dir genau dieses Foto schicke?",
+  "Ich bin gespannt, ob wir an dasselbe denken. 👀",
+  "Welches Detail würdest du beim zweiten Hinschauen entdecken?",
+  "Wie würde die nächste Szene aussehen, wenn das hier ein Film wäre? 🎬",
+] as const;
+const germanRepostPrompts = [
+  "Gefällt dir das Bild? Teile es gern. ♻️",
+  "Wenn dir die Stimmung gefällt, freue ich mich über einen Repost. ✨",
+  "Teile das Foto, wenn du es jemandem zeigen möchtest. 🤍",
+  "Hat dich das Foto zum Lächeln gebracht? Dann teile es gern. 😉",
+] as const;
+const germanFanvuePrompts = [
+  "Mehr von mir gibt’s auf Fanvue. Auf Nachrichten antworte ich dort. 🖤",
+  "Neugierig auf mehr? Du findest mich auf Fanvue. 😉",
+  "Wenn du mir schreiben möchtest, findest du mich auf Fanvue. 💋",
+  "Auf Fanvue zeige ich dir mehr und lese deine Nachrichten. ✨",
+] as const;
+
 function captionWords(value: string) {
   return new Set(value.toLocaleLowerCase("hu-HU").normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ")
@@ -191,8 +228,9 @@ export async function postDailyX(now = new Date()) {
         const { data: character, error: characterError } = await sb.from("characters")
           .select("name").eq("id", account.character_id).eq("owner_id", account.owner_id).maybeSingle();
         if (characterError || !character) throw new Error("X_MODEL_LOOKUP_FAILED");
+        const german = account.character_id === germanCharacterId;
         const questions = questionsByModel[character.name]?.[item.index];
-        if (!questions?.length) { console.error("x.schedule.questions_missing", account.id); continue; }
+        if (!german && !questions?.length) { console.error("x.schedule.questions_missing", account.id); continue; }
         let fanvueLink = "";
         if (slot === "20:49") {
           const { data: profile, error: profileError } = await sb.from("model_accounts")
@@ -286,30 +324,36 @@ export async function postDailyX(now = new Date()) {
           const recentCaptions = (recentPosts ?? []).map(post => post.caption).filter((text): text is string => !!text);
           let question = "";
           let hashtags: string[] = [];
-          const preview = await sharp(jpeg).resize({ width: 640, height: 640, fit: "inside" })
-            .jpeg({ quality: 65 }).toBuffer();
-          for (let attempt = 0; attempt < 2; attempt++) {
-            try {
-              const generated = await questionForXImage(preview, character.name, slot, recentCaptions,
-                captionAngles[(seed + item.index + attempt * 3) % captionAngles.length]);
-              if (tooSimilar(generated.question, recentCaptions)) continue;
-              question = generated.question; hashtags = generated.hashtags;
-              break;
-            } catch (captionError) {
-              console.error("x.caption.fallback", account.id,
-                captionError instanceof Error ? captionError.message : "unknown");
-              break;
+          // Use authored German copy so a generation error can never fall back to Hungarian.
+          if (!german) {
+            const preview = await sharp(jpeg).resize({ width: 640, height: 640, fit: "inside" })
+              .jpeg({ quality: 65 }).toBuffer();
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                const generated = await questionForXImage(preview, character.name, slot, recentCaptions,
+                  captionAngles[(seed + item.index + attempt * 3) % captionAngles.length]);
+                if (tooSimilar(generated.question, recentCaptions)) continue;
+                question = generated.question; hashtags = generated.hashtags;
+                break;
+              } catch (captionError) {
+                console.error("x.caption.fallback", account.id,
+                  captionError instanceof Error ? captionError.message : "unknown");
+                break;
+              }
             }
           }
+          const captionPool = german ? germanCaptions : fallbackCaptions;
           if (!question) {
-            question = fallbackCaptions.map((_, index) => fallbackCaptions[(seed + item.index + index) % fallbackCaptions.length])
-              .find(text => !tooSimilar(text, recentCaptions)) ?? fallbackCaptions[(seed + item.index) % fallbackCaptions.length];
+            question = captionPool.map((_, index) => captionPool[(seed + item.index + index) % captionPool.length])
+              .find(text => !tooSimilar(text, recentCaptions)) ?? captionPool[(seed + item.index) % captionPool.length];
           }
           const modelIndex = Math.max(0, Object.keys(questionsByModel).indexOf(character.name));
-          const repostPrompt = repostPrompts[(Number(local.date.replaceAll("-", "")) + item.index * 5 + modelIndex * 3)
-            % repostPrompts.length];
-          const fanvuePrompt = fanvuePrompts[(Number(local.date.replaceAll("-", "")) * 3 + item.index * 7 + modelIndex * 5)
-            % fanvuePrompts.length];
+          const repostPool = german ? germanRepostPrompts : repostPrompts;
+          const fanvuePool = german ? germanFanvuePrompts : fanvuePrompts;
+          const repostPrompt = repostPool[(Number(local.date.replaceAll("-", "")) + item.index * 5 + modelIndex * 3)
+            % repostPool.length];
+          const fanvuePrompt = fanvuePool[(Number(local.date.replaceAll("-", "")) * 3 + item.index * 7 + modelIndex * 5)
+            % fanvuePool.length];
           const tagText = hashtags.join(" ");
           let parts = [question, fanvueLink, tagText, repostPrompt, fanvuePrompt].filter(Boolean);
           if (parts.join("\n\n").length > 280 && tagText) parts = parts.filter(part => part !== tagText);
