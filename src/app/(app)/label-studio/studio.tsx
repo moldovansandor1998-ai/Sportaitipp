@@ -2,7 +2,7 @@
 import Image from "next/image";
 import {useCallback,useEffect,useState,type FormEvent,type ReactNode} from "react";
 import {browserClient} from "@/lib/supabase/client";
-import {APPROVED_SYNC_ESTIMATE_USD,APPROVED_SYNC_LIMIT_USD,CLIP_COST_CENTS,EMPTY_STUDIO,type AssetKind,type Studio as StudioState} from "@/lib/label-studio/model";
+import {APPROVED_SYNC_ESTIMATE_USD,APPROVED_SYNC_LIMIT_USD,APPROVED_SYNC_PARTS,splitSyncAvailable,CLIP_COST_CENTS,EMPTY_STUDIO,type AssetKind,type Studio as StudioState} from "@/lib/label-studio/model";
 import styles from "./studio.module.css";
 
 const jobStates={submitting:"Beküldés alatt",queued:"Generálás folyamatban",failed:"Nem sikerült",uncertain:"Bizonytalan szolgáltatói állapot",done:"Elkészült"};
@@ -10,12 +10,13 @@ export default function Studio(){
   const [studio,setStudio]=useState<StudioState>(EMPTY_STUDIO);
   const [wave,setWave]=useState(false),[busy,setBusy]=useState(""),[error,setError]=useState(""),[loaded,setLoaded]=useState(false);
   const [syncVideo,setSyncVideo]=useState(""),[syncAudio,setSyncAudio]=useState("");
+  const [splitInputs,setSplitInputs]=useState<Record<string,string>>({});
   const [selected,setSelected]=useState(""),[artistId,setArtistId]=useState("");
   const [preview,setPreview]=useState<{url:string;name:string;kind:AssetKind}|null>(null);
   const project=studio.projects.find(x=>x.id===selected)??studio.projects[0];
   const artist=studio.artists.find(x=>x.id===artistId)??studio.artists[0];
   const projectArtist=studio.artists.find(x=>x.id===project?.artist);
-  const hasQueued=studio.jobs.some(j=>j.state==="queued")||studio.lipSync?.state==="queued";
+  const hasQueued=studio.jobs.some(j=>j.state==="queued")||studio.lipSync?.state==="queued"||APPROVED_SYNC_PARTS.some(({part})=>studio.splitLipSync?.[part]?.state==="queued");
   const refs=studio.assets.filter(x=>x.kind==="reference"&&x.status==="ready");
   const api=useCallback(async(body?:Record<string,unknown>)=>{
     const {data}=await browserClient().auth.getSession();
@@ -36,6 +37,7 @@ export default function Studio(){
       const running=studio.projects.flatMap(p=>p.scenes.filter(sc=>studio.jobs.some(j=>j.id===sc.job&&j.state==="queued")).map(sc=>({project:p.id,scene:sc.id})));
       for(const job of running) await api({action:"refresh",...job}).catch(()=>{});
       if(studio.lipSync?.state==="queued")await api({action:"refreshApprovedLipSync"}).catch(()=>{});
+      for(const {part} of APPROVED_SYNC_PARTS)if(studio.splitLipSync?.[part]?.state==="queued")await api({action:"refreshApprovedLipSync",part}).catch(()=>{});
       await load().catch(()=>{});
     },16000);
     return ()=>window.clearTimeout(timer);
@@ -50,7 +52,7 @@ export default function Studio(){
   const send=(body:Record<string,unknown>)=>action("Mentés…",()=>api(body));
   const form=(e:FormEvent<HTMLFormElement>,fn:(f:FormData)=>void)=>{e.preventDefault();fn(new FormData(e.currentTarget));};
   const upload=(kind:AssetKind,file:File,then:(id:string)=>Promise<unknown>)=>action("Feltöltés…",async()=>{
-    const mime=file.type||(/\.wav$/i.test(file.name)?"audio/wav":/\.mp3$/i.test(file.name)?"audio/mpeg":"");
+    const mime=file.type||(/\.wav$/i.test(file.name)?"audio/wav":/\.mp3$/i.test(file.name)?"audio/mpeg":/\.mp4$/i.test(file.name)?"video/mp4":"");
     const info=await api({action:"signUpload",kind,mime,size:file.size,name:file.name.slice(0,120)});
     const {error}=await browserClient().storage.from("label-studio-private").uploadToSignedUrl(info.path,info.token,file,{contentType:mime});
     if(error)throw new Error("A privát feltöltés nem sikerült.");
@@ -150,6 +152,29 @@ export default function Studio(){
         }),!wave)}
         {syncBalance&&<p role="status">{syncBalance}</p>}
         {studio.lipSync?.output&&button("Szinkronizált MP4 megnyitása",()=>void open(studio.lipSync!.output!))}
+        {splitSyncAvailable(studio,1)&&<div>
+          <p>Az eredeti kérést a WaveSpeed nem indította el. A jóváhagyott 75 mp két részben dolgozható fel. A második rész csak az első elkészülte és sikeres egyenleg-ellenőrzés után indítható.</p>
+          {APPROVED_SYNC_PARTS.map(({part,seconds,estimateUsd})=>{
+            const job=studio.splitLipSync?.[part];
+            const update=(kind:"video"|"audio",id:string)=>setSplitInputs(prev=>({...prev,[part+kind]:id}));
+            const video=splitInputs[part+"video"]??"",audio=splitInputs[part+"audio"]??"";
+            const eligible=studio.assets.filter(a=>a.status==="ready"&&a.name.startsWith(`Szajszinkron-resz-${part}.`));
+            if(!job&&!splitSyncAvailable(studio,part))return null;
+            return <article className={styles.scene} key={part} aria-label={`Szájszinkron ${part}. rész`}>
+              <h3>{part}. rész · {seconds} mp · {estimateUsd.toFixed(3)} USD</h3>
+              {!job&&<>
+                {fileInput(`${part}. rész MP4 feltöltése`,"video/mp4,.mp4",f=>void upload("clip",f,async id=>update("video",id)))}
+                {fileInput(`${part}. rész WAV feltöltése`,"audio/wav,audio/x-wav,.wav",f=>void upload("audio",f,async id=>update("audio",id)))}
+                <label>{part}. rész videó<select value={video} onChange={e=>update("video",e.target.value)}><option value="">MP4 kiválasztása</option>{eligible.filter(a=>a.kind==="clip").map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+                <label>{part}. rész hang<select value={audio} onChange={e=>update("audio",e.target.value)}><option value="">WAV kiválasztása</option>{eligible.filter(a=>a.kind==="audio").map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+                {button(`${part}. rész indítása`,()=>void send({action:"submitApprovedLipSync",part,video,audio,confirmed:true}),!wave||!video||!audio)}
+              </>}
+              {job&&<p role="status">{jobStates[job.state]}.</p>}
+              {job?.state==="queued"&&button(`${part}. rész frissítése`,()=>void send({action:"refreshApprovedLipSync",part}))}
+              {job?.output&&button(`${part}. rész szinkronizált MP4 megnyitása`,()=>void open(job.output!))}
+            </article>;
+          })}
+        </div>}
       </section>
     </div>}
     {preview&&<section className={`${styles.panel} ${styles.preview}`} aria-label="Privát média előnézet"><div className={styles.row}><strong>{preview.name}</strong><button onClick={()=>setPreview(null)}>Bezárás</button></div>

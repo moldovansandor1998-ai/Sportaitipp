@@ -9,6 +9,10 @@ vi.mock("node:crypto",async(importOriginal)=>{
       const known:Record<string,string>={
         "approved video":"4ecafd1b233e0471e93906afd573cbac8dcc1da875c794c8c1009ec3e79b4c7a",
         "approved audio":"96b222f7e5561ac902fe3eac7b28d6162bfb9845e9e5ecff28144379e78019e5",
+        "approved video part 1":"dbfc7e309a1a54eeefbfb9c8c4a6f799ca13a225cc401dd735faf8cc3e9da938",
+        "approved audio part 1":"b3bbc1e319fd7e77c30d7bea6e6a14eece090c5dc5ece00a2be362a44af32b9d",
+        "approved video part 2":"d0d403c34bce9ddb461a03a1a87b59d7c05b7b68310b1305cd86a4e585f79fc8",
+        "approved audio part 2":"323883a969ca0a8661688e5225c280363b68ba80b7ccd331aa5d4521f490222a",
       };
       return {digest:()=>known[b.toString()]??h.update(b).digest("hex")};
     }};
@@ -60,12 +64,23 @@ describe("approved WaveSpeed batch via private Label Studio",()=>{
   const video="66b47581-4472-49e1-b4ee-4247290a417e";
   const audio="3d30f58b-c46e-4e15-ab8d-4c41920e8cf2";
   const submit=(extra:Record<string,unknown>={})=>new NextRequest(url,{method:"POST",headers:{origin:"https://startaicreator.com","Content-Type":"application/json"},body:JSON.stringify({action:"submitApprovedLipSync",video,audio,confirmed:true,...extra})});
-  function setup(videoContent="approved video"){
+  const partFiles=[
+    {video:"b17a944b-f73c-4323-b5f1-d9623ef3dfd9",audio:"bf27fbd7-768c-413a-b88a-c2ec5639b08c"},
+    {video:"512fbd06-ffe3-445a-bc64-df51a7b434b1",audio:"98f80308-7211-4fa9-9b93-648a32e560ba"},
+  ];
+  type InitialJob=import("@/lib/label-studio/model").LipSyncJob;
+  const rejected:InitialJob={id:"failed-whole-job",state:"failed",audio,video,started:1};
+  const split=(part:1|2)=>submit({part,...partFiles[part-1]});
+  function setup(videoContent="approved video",lipSync?:InitialJob){
     // Emulate the DB compare-and-swap used by the real handler.
     let version=0;
-    let state:import("@/lib/label-studio/model").Studio={artists:[],projects:[],jobs:[],assets:[
+    let state:import("@/lib/label-studio/model").Studio={artists:[],projects:[],jobs:[],lipSync,assets:[
       {id:video,path:"owner/clip/video.mp4",status:"ready",name:"video-75s.mp4",kind:"clip",mime:"video/mp4"},
       {id:audio,path:"owner/audio/audio.wav",status:"ready",name:"audio-75s.wav",kind:"audio",mime:"audio/wav"},
+      ...partFiles.flatMap((f,i)=>[
+        {id:f.video,path:`owner/clip/part-${i+1}.mp4`,status:"ready" as const,name:`part-${i+1}.mp4`,kind:"clip" as const,mime:"video/mp4"},
+        {id:f.audio,path:`owner/audio/part-${i+1}.wav`,status:"ready" as const,name:`part-${i+1}.wav`,kind:"audio" as const,mime:"audio/wav"},
+      ]),
     ]};
     auth.mockResolvedValue(owner);
     vi.stubEnv("WAVESPEED_API_KEY","test-batch-key");
@@ -81,7 +96,11 @@ describe("approved WaveSpeed batch via private Label Studio",()=>{
       })})}),
     });
     db.mockReturnValue({from,storage:{from:()=>({
-      download:async(path:string)=>({data:new Blob([path.endsWith("mp4")?videoContent:"approved audio"]),error:null}),
+      download:async(path:string)=>{
+        const part=path.match(/part-([12])\.(mp4|wav)$/);
+        const content=part?`approved ${part[2]==="mp4"?"video":"audio"} part ${part[1]}`:path.endsWith("mp4")?videoContent:"approved audio";
+        return {data:new Blob([content]),error:null};
+      },
       createSignedUrl:async(path:string)=>({data:{signedUrl:`https://assets.example/${path}?signature=secret`},error:null}),
       upload:async()=>({data:{},error:null}),
     })}});
@@ -128,4 +147,43 @@ describe("approved WaveSpeed batch via private Label Studio",()=>{
     expect((await POST(submit())).status).toBe(409);
     expect(spend).toHaveBeenCalledOnce();
   });
+  it.each([undefined,{...rejected,state:"uncertain" as const},{...rejected,providerId:"previous-billed-job"}])("locks both parts unless the original was rejected without acceptance",async legacy=>{
+    setup("approved video",legacy);
+    expect((await POST(split(1))).status).toBe(409);
+    expect((await POST(split(2))).status).toBe(409);
+    expect(spend).not.toHaveBeenCalled();
+  });
+  it("only starts part 2 after part 1 completes and the checked balance covers it",async()=>{
+    const read=setup("approved video",rejected);
+    expect((await POST(split(2))).status).toBe(409);
+    expect((await POST(submit({part:2,...partFiles[0]}))).status).toBe(409);
+    expect(spend).not.toHaveBeenCalled();
+    spend.mockResolvedValueOnce(Response.json({data:{balance:5}}));
+    spend.mockResolvedValueOnce(Response.json({data:{id:"part-1"}}));
+    expect((await POST(split(1))).status).toBe(200);
+    expect((await POST(split(1))).status).toBe(409);
+    expect((await POST(split(2))).status).toBe(409);
+    spend.mockResolvedValueOnce(Response.json({data:{status:"completed",outputs:["https://cdn.cachegalaxy.com/part-1.mp4"]}}));
+    spend.mockResolvedValueOnce(new Response(Buffer.from("abcdftypabcd")));
+    expect((await POST(submit({action:"refreshApprovedLipSync",part:1}))).status).toBe(200);
+    expect(read().splitLipSync?.[1]).toMatchObject({state:"done"});
+    expect((await POST(submit({part:2,...partFiles[0]}))).status).toBe(400);
+    spend.mockResolvedValueOnce(Response.json({data:{balance:4.724}}));
+    expect((await POST(split(2))).status).toBe(422);
+    expect(read().splitLipSync?.[2]).toBeUndefined();
+    spend.mockResolvedValueOnce(Response.json({data:{balance:4.725}}));
+    spend.mockResolvedValueOnce(Response.json({data:{id:"part-2"}}));
+    expect((await POST(split(2))).status).toBe(200);
+    expect((await POST(split(2))).status).toBe(409);
+    expect(read().splitLipSync?.[2]).toMatchObject({state:"queued",providerId:"part-2"});
+    expect(spend.mock.calls.filter(([,opt])=>opt?.method==="POST")).toHaveLength(2);
+  });
+  it("does not reserve a paid slot if the WaveSpeed balance check itself cannot be verified",async()=>{
+    const read=setup("approved video",rejected);
+    spend.mockResolvedValueOnce(Response.json({data:{balance:"unknown"}}));
+    expect((await POST(split(1))).status).toBe(503);
+    expect(read().splitLipSync?.[1]).toBeUndefined();
+    expect(spend.mock.calls.filter(([,opt])=>opt?.method==="POST")).toHaveLength(0);
+  });
+
 });
