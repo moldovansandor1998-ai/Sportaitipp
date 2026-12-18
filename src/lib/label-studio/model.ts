@@ -4,7 +4,10 @@ export type Artist = { id:string; name:string; notes:string; voiceModel:string; 
 export type Scene = { id:string; name:string; prompt:string; seconds:number; reference:string; approved:boolean; output?:string; job?:string };
 export type Project = { id:string; artist:string; name:string; lyrics:string; voiceModel:string; audio:string; audioApproved?:boolean; cents:number; scenes:Scene[]; master?:string; vertical?:string; rendering?:string };
 export type StudioJob = { id:string; state:"submitting"|"queued"|"failed"|"uncertain"|"done"; cost:number; providerId?:string; started:number; projectId:string };
-export type Studio = { artists:Artist[]; projects:Project[]; assets:Asset[]; jobs:StudioJob[] };
+export type LipSyncJob = Pick<StudioJob,"id"|"state"|"providerId"|"started"> & { video:string; audio:string; output?:string };
+export type Studio = { artists:Artist[]; projects:Project[]; assets:Asset[]; jobs:StudioJob[]; lipSync?:LipSyncJob };
+export const APPROVED_SYNC_ESTIMATE_USD = "7.875";
+export const APPROVED_SYNC_LIMIT_USD = 8;
 export const EMPTY_STUDIO:Studio = {artists:[],projects:[],assets:[],jobs:[]};
 export const CLIP_SECONDS = 5;
 // Reserve conservatively. This is an estimated cap, not a provider invoice.

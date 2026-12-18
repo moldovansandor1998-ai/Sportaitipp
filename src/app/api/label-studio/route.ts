@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { authed } from "@/lib/apiAuth";
@@ -11,6 +11,10 @@ export const maxDuration=300;
 export const dynamic="force-dynamic";
 const bucket="label-studio-private";
 const wave="https://api.wavespeed.ai/api/v3";
+// This is limited to the exact media for the one already approved, 75-second job.
+const approvedVideoSha256="4ecafd1b233e0471e93906afd573cbac8dcc1da875c794c8c1009ec3e79b4c7a";
+const approvedAudioSha256="96b222f7e5561ac902fe3eac7b28d6162bfb9845e9e5ecff28144379e78019e5";
+const sha256=(b:Buffer)=>createHash("sha256").update(b).digest("hex");
 const waveKey=()=>process.env.WAVESPEED_API_KEY?.trim();
 const uuid=z.string().uuid();
 const title=z.string().trim().min(1).max(120);
@@ -32,6 +36,8 @@ const requestSchema=z.discriminatedUnion("action",[
   z.object({action:z.literal("order"),project:uuid,scene:uuid,delta:z.union([z.literal(1),z.literal(-1)])}),
   z.object({action:z.literal("generate"),project:uuid,scene:uuid,confirmed:z.literal(true)}),
   z.object({action:z.literal("refresh"),project:uuid,scene:uuid}),
+  z.object({action:z.literal("submitApprovedLipSync"),video:uuid,audio:uuid,confirmed:z.literal(true)}),
+  z.object({action:z.literal("refreshApprovedLipSync")}),
   z.object({action:z.literal("render"),project:uuid,vertical:z.boolean()}),
 ]);
 class StudioError extends Error { constructor(message:string, readonly status=400){super(message);} }
@@ -154,6 +160,53 @@ export async function POST(req:NextRequest){
       const actual=checkStorage(data,error);
       if(!actual.size||actual.size>maxUploadBytes||actual.contentType!==a.mime)fail("A feltöltött fájl formátuma vagy mérete nem egyezik.");
       await change(u.id,s=>{getById(s.assets,a.id).status="ready";});
+      return json({ok:true});
+    }
+    if(x.action==="submitApprovedLipSync"){
+      if(!waveKey()) fail("A StartAI WaveSpeed-kulcsa nincs beállítva.",503);
+      const {studio}=await read(u.id);
+      if(studio.lipSync)fail("A jóváhagyott szájszinkronhoz már tartozik egy beküldés.",409);
+      const video=asset(studio,x.video,"clip"),audio=asset(studio,x.audio,"audio");
+      if(video.mime!=="video/mp4" || !["audio/wav","audio/x-wav"].includes(audio.mime))fail("A szájszinkronhoz MP4 és WAV fájl kell.");
+      const [v,a]=await Promise.all([audioOrVideo(video.path),audioOrVideo(audio.path)]);
+      if(sha256(v)!==approvedVideoSha256 || sha256(a)!==approvedAudioSha256)fail("A fájl nem egyezik a jóváhagyott 75 másodperces csomaggal.");
+      const signedMedia=async(path:string)=>{
+        const {data,error}=await storeFor().createSignedUrl(path,3600);
+        return checkStorage(data,error).signedUrl;
+      };
+      const [videoUrl,audioUrl]=await Promise.all([signedMedia(video.path),signedMedia(audio.path)]);
+      const id=randomUUID();
+      await change(u.id,s=>{
+        if(s.lipSync)fail("A jóváhagyott szájszinkronhoz már tartozik egy beküldés.",409);
+        s.lipSync={id,video:video.id,audio:audio.id,state:"submitting",started:Date.now()};
+      });
+      try{
+        const result=await waveRequest("sync/lipsync-2-pro",{video:videoUrl,audio:audioUrl,sync_mode:"cut_off"});
+        if(typeof result.id!=="string"||!/^[\w-]{1,100}$/.test(result.id))fail("A szolgáltató nem adott feladatazonosítót.",502);
+        await saveRemote(u.id,s=>{if(s.lipSync?.id===id)Object.assign(s.lipSync,{state:"queued",providerId:result.id});});
+      }catch(e){
+        await saveRemote(u.id,s=>{if(s.lipSync?.id===id&&s.lipSync.state==="submitting")s.lipSync.state=e instanceof StudioError&&e.status===422?"failed":"uncertain";});
+        throw e;
+      }
+      return json({ok:true});
+    }
+    if(x.action==="refreshApprovedLipSync"){
+      const {studio}=await read(u.id);
+      const job=studio.lipSync;
+      if(job?.state!=="queued"||!job.providerId)return json({ok:true});
+      const result=await waveRequest(`predictions/${encodeURIComponent(job.providerId)}/result`);
+      if(result.status==="failed"||result.status==="cancelled"){
+        await saveRemote(u.id,s=>{if(s.lipSync?.id===job.id&&s.lipSync.state==="queued")s.lipSync.state="failed";});
+      }else if(result.status==="completed"){
+        const existing=studio.assets.find(a=>a.id===job.id);
+        const a=existing??newAsset(u.id,"clip","video/mp4","WaveSpeed-szajszinkron-75s.mp4",job.id);
+        if(!existing)await saveVideo(a,await fetchOutput(result.outputs?.[0]),true);
+        await saveRemote(u.id,s=>{
+          if(s.lipSync?.id!==job.id||s.lipSync.state!=="queued")return;
+          if(!s.assets.some(y=>y.id===a.id))s.assets.push(a);
+          Object.assign(s.lipSync,{state:"done",output:a.id});
+        });
+      }
       return json({ok:true});
     }
     if(x.action==="generate"){

@@ -2,19 +2,20 @@
 import Image from "next/image";
 import {useCallback,useEffect,useState,type FormEvent,type ReactNode} from "react";
 import {browserClient} from "@/lib/supabase/client";
-import {CLIP_COST_CENTS,EMPTY_STUDIO,type AssetKind,type Studio as StudioState} from "@/lib/label-studio/model";
+import {APPROVED_SYNC_ESTIMATE_USD,APPROVED_SYNC_LIMIT_USD,CLIP_COST_CENTS,EMPTY_STUDIO,type AssetKind,type Studio as StudioState} from "@/lib/label-studio/model";
 import styles from "./studio.module.css";
 
 const jobStates={submitting:"Beküldés alatt",queued:"Generálás folyamatban",failed:"Nem sikerült",uncertain:"Bizonytalan szolgáltatói állapot",done:"Elkészült"};
 export default function Studio(){
   const [studio,setStudio]=useState<StudioState>(EMPTY_STUDIO);
   const [wave,setWave]=useState(false),[busy,setBusy]=useState(""),[error,setError]=useState(""),[loaded,setLoaded]=useState(false);
+  const [syncVideo,setSyncVideo]=useState(""),[syncAudio,setSyncAudio]=useState("");
   const [selected,setSelected]=useState(""),[artistId,setArtistId]=useState("");
   const [preview,setPreview]=useState<{url:string;name:string;kind:AssetKind}|null>(null);
   const project=studio.projects.find(x=>x.id===selected)??studio.projects[0];
   const artist=studio.artists.find(x=>x.id===artistId)??studio.artists[0];
   const projectArtist=studio.artists.find(x=>x.id===project?.artist);
-  const hasQueued=studio.jobs.some(j=>j.state==="queued");
+  const hasQueued=studio.jobs.some(j=>j.state==="queued")||studio.lipSync?.state==="queued";
   const refs=studio.assets.filter(x=>x.kind==="reference"&&x.status==="ready");
   const api=useCallback(async(body?:Record<string,unknown>)=>{
     const {data}=await browserClient().auth.getSession();
@@ -34,6 +35,7 @@ export default function Studio(){
     const timer=window.setTimeout(async()=>{
       const running=studio.projects.flatMap(p=>p.scenes.filter(sc=>studio.jobs.some(j=>j.id===sc.job&&j.state==="queued")).map(sc=>({project:p.id,scene:sc.id})));
       for(const job of running) await api({action:"refresh",...job}).catch(()=>{});
+      if(studio.lipSync?.state==="queued")await api({action:"refreshApprovedLipSync"}).catch(()=>{});
       await load().catch(()=>{});
     },16000);
     return ()=>window.clearTimeout(timer);
@@ -129,6 +131,20 @@ export default function Studio(){
         {project.master&&button("YouTube-előnézet megnyitása",()=>void open(project.master!))}
         {project.vertical&&button("Shorts-előnézet megnyitása",()=>void open(project.vertical!))}
       </div></section>}
+      <section className={`${styles.panel} ${styles.wide}`} aria-label="WaveSpeed szájszinkron">
+        <h2>5. WaveSpeed szájszinkron</h2>
+        <p>A három klip jóváhagyott, 75 másodperces csomagja. Becsült díj: ${APPROVED_SYNC_ESTIMATE_USD} USD; jóváhagyott keret: ${APPROVED_SYNC_LIMIT_USD} USD. A már beállított StartAI-kulcsot használja.</p>
+        {!studio.lipSync&&<>
+          {fileInput("75 mp-es MP4 feltöltése","video/mp4,.mp4",f=>void upload("clip",f,async id=>setSyncVideo(id)))}
+          {fileInput("75 mp-es WAV feltöltése","audio/wav,audio/x-wav,.wav",f=>void upload("audio",f,async id=>setSyncAudio(id)))}
+          <label>Szájszinkron videó<select value={syncVideo} onChange={e=>setSyncVideo(e.target.value)}><option value="">MP4 kiválasztása</option>{studio.assets.filter(a=>a.kind==="clip"&&a.status==="ready"&&a.name.endsWith("-75s.mp4")).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+          <label>Szájszinkron hang<select value={syncAudio} onChange={e=>setSyncAudio(e.target.value)}><option value="">WAV kiválasztása</option>{studio.assets.filter(a=>a.kind==="audio"&&a.status==="ready"&&a.name.endsWith("-75s.wav")).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+          {button("Jóváhagyott szájszinkron indítása",()=>void send({action:"submitApprovedLipSync",video:syncVideo,audio:syncAudio,confirmed:true}),!wave||!syncVideo||!syncAudio)}
+        </>}
+        {studio.lipSync&&<p role="status">{jobStates[studio.lipSync.state]}. Egy beküldés engedélyezett; nincs automatikus újrapróbálkozás.</p>}
+        {studio.lipSync?.state==="queued"&&button("Szájszinkron állapotának frissítése",()=>void send({action:"refreshApprovedLipSync"}))}
+        {studio.lipSync?.output&&button("Szinkronizált MP4 megnyitása",()=>void open(studio.lipSync!.output!))}
+      </section>
     </div>}
     {preview&&<section className={`${styles.panel} ${styles.preview}`} aria-label="Privát média előnézet"><div className={styles.row}><strong>{preview.name}</strong><button onClick={()=>setPreview(null)}>Bezárás</button></div>
       {preview.kind==="audio"?<audio controls src={preview.url}/>:preview.kind==="reference"?<Image unoptimized width={640} height={500} alt={preview.name} src={preview.url}/>:<video controls playsInline src={preview.url}/>}
