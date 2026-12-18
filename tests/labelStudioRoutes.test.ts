@@ -1,4 +1,4 @@
-import { beforeEach,describe,expect,it,vi } from "vitest";
+import { afterEach,beforeEach,describe,expect,it,vi } from "vitest";
 import {NextRequest} from "next/server";
 const {auth,db,spend}=vi.hoisted(()=>({auth:vi.fn(),db:vi.fn(),spend:vi.fn()}));
 vi.mock("server-only",()=>({}));
@@ -11,6 +11,19 @@ const req=(origin="https://startaicreator.com")=>new NextRequest(url,{method:"PO
 const owner={id:"owner",email:"moldovansandor1998@gmail.com",email_confirmed_at:"2026-01-01"};
 describe("label studio server entry points",()=>{
   beforeEach(()=>{auth.mockReset();db.mockReset();spend.mockReset();vi.unstubAllGlobals();});
+  afterEach(()=>{vi.unstubAllEnvs();});
+  it.each([["test-only",true],["",false],["   ",false]])("reports shared provider availability without exposing its key (%j)",async(key,expected)=>{
+    vi.stubEnv("WAVESPEED_API_KEY",key);
+    auth.mockResolvedValue(owner);
+    db.mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:null,error:null})})})})});
+    vi.stubGlobal("fetch",spend);
+    const res=await GET(new NextRequest(url));
+    expect(res.status).toBe(200);
+    const body=await res.text();
+    expect(JSON.parse(body)).toMatchObject({waveEnabled:expected});
+    expect(body).not.toContain("test-only");
+    expect(spend).not.toHaveBeenCalled();
+  });
   it.each([null,{...owner,email:"another@example.test"},{...owner,email_confirmed_at:null}])("never opens storage for a disallowed account",async(user)=>{
     auth.mockResolvedValue(user);expect((await GET(new NextRequest(url))).status).toBe(404);
     expect((await POST(req())).status).toBe(404);expect(db).not.toHaveBeenCalled();

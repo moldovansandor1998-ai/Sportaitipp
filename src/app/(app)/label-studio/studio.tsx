@@ -98,7 +98,7 @@ export default function Studio(){
       </section>
       {project&&<section className={`${styles.panel} ${styles.wide}`}>
         <h2>3. Jelenetek és generálás</h2>
-        <p className={styles.muted}>Foglalás: ${(studio.jobs.filter(j=>j.projectId===project.id).reduce((a,b)=>a+b.cost,0)/100).toFixed(2)} / ${(project.cents/100).toFixed(2)} USD becsült keret. {!wave&&"A fizetős generáláshoz külön WaveSpeed-kulcs kell; saját klip feltölthető."}</p>
+        <p className={styles.muted}>Foglalás: ${(studio.jobs.filter(j=>j.projectId===project.id).reduce((a,b)=>a+b.cost,0)/100).toFixed(2)} / ${(project.cents/100).toFixed(2)} USD becsült keret. {!wave&&"A StartAI WaveSpeed-kulcsa nincs beállítva; saját klip feltölthető."}</p>
         <form onSubmit={e=>form(e,f=>void send({action:"scene",project:project.id,name:f.get("name"),prompt:f.get("prompt"),reference:f.get("reference")}))}>
           <label>Jelenet neve<input name="name" required maxLength={120}/></label>
           <label>Arcreferencia<select name="reference" required><option value="">Válassz az előadó képei közül</option>{projectArtist?.references.map(id=><option key={id} value={id}>{refs.find(a=>a.id===id)?.name??id}</option>)}</select></label>

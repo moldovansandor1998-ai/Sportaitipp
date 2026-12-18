@@ -11,6 +11,7 @@ export const maxDuration=300;
 export const dynamic="force-dynamic";
 const bucket="label-studio-private";
 const wave="https://api.wavespeed.ai/api/v3";
+const waveKey=()=>process.env.WAVESPEED_API_KEY?.trim();
 const uuid=z.string().uuid();
 const title=z.string().trim().min(1).max(120);
 const requestSchema=z.discriminatedUnion("action",[
@@ -93,8 +94,8 @@ async function saveVideo(a:Asset,body:Buffer,upsert=false) {
   checkStorage(data,error); a.status="ready";
 }
 async function waveRequest(path:string,body?:Record<string,unknown>){
-  const key=process.env.LABEL_STUDIO_WAVESPEED_API_KEY;
-  if(!key) fail("Nincs külön WaveSpeed-kulcs beállítva a stúdióhoz.",503);
+  const key=waveKey();
+  if(!key) fail("A StartAI WaveSpeed-kulcsa nincs beállítva.",503);
   const r=await fetch(`${wave}/${path}`,{method:body?"POST":"GET",headers:{Authorization:`Bearer ${key}`,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(18000),cache:"no-store"});
   if(!r.ok) throw new StudioError("A WaveSpeed nem igazolta vissza a műveletet.",r.status>=400&&r.status<500?422:502);
   const raw=await r.json();
@@ -124,7 +125,7 @@ export async function GET(req:NextRequest){
   try{
     const u=await owner(req);
     const {studio}=await read(u.id);
-    return json({studio,waveEnabled:!!process.env.LABEL_STUDIO_WAVESPEED_API_KEY});
+    return json({studio,waveEnabled:!!waveKey()});
   }catch(e){return report(e);}
 }
 export async function POST(req:NextRequest){
@@ -156,7 +157,7 @@ export async function POST(req:NextRequest){
       return json({ok:true});
     }
     if(x.action==="generate"){
-      if(!process.env.LABEL_STUDIO_WAVESPEED_API_KEY) fail("Nincs külön WaveSpeed-kulcs beállítva a stúdióhoz.",503);
+      if(!waveKey()) fail("A StartAI WaveSpeed-kulcsa nincs beállítva.",503);
       const jobId=randomUUID();
       const reservation=await change(u.id,s=>{
         const p=getById(s.projects,x.project), sc=getById(p.scenes,x.scene);
