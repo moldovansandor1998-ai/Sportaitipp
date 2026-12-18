@@ -106,7 +106,7 @@ function providerOutput(value:unknown){
   let u:URL;
   try{u=new URL(value as string);}catch{throw new StudioError("Érvénytelen videóhivatkozás.",502);}
   if(u.protocol!=="https:"||u.port||u.username||u.password||!(
-    u.hostname==="wavespeed.ai"||u.hostname.endsWith(".wavespeed.ai")||u.hostname==="wavespeedcdn.com"||u.hostname.endsWith(".wavespeedcdn.com")
+    u.hostname==="cdn.cachegalaxy.com"||u.hostname==="wavespeed.ai"||u.hostname.endsWith(".wavespeed.ai")||u.hostname==="wavespeedcdn.com"||u.hostname.endsWith(".wavespeedcdn.com")
   )) fail("A videó nem a stúdió által engedélyezett tárhelyről érkezett.",502);
   return u;
 }
