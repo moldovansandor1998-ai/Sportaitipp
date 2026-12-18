@@ -12,6 +12,7 @@ import { browserClient } from "@/lib/supabase/client";
 const NAV = [
   { href: "/dashboard", icon: "⌂", label: "Felfedezés" },
   { href: "/characters", icon: "◉", label: "Saját modellek" },
+  { href: "/label-studio", icon: "♫", label: "Kiadói Stúdió" },
   { href: "/model-studio", icon: "▥", label: "Modellközpont" },
   { href: "/gallery", icon: "▦", label: "Galéria" },
   { href: "/generate", icon: "✦", label: "Generátor" },
@@ -93,7 +94,7 @@ function AppShell({ children, setIsAdmin }: { children: React.ReactNode; setIsAd
           {!collapsed && <strong>Start AI Creator</strong>}
           <button className="ghost" style={{ padding: "4px 10px" }} aria-label={t("Menü összecsukása")} onClick={() => { setCollapsed(!collapsed); setMobileOpen(false); }}>☰</button>
         </div>
-        {NAV.filter((item) => !(["/admin", "/model-studio"].includes(item.href)) || isAdmin).map((item) => (
+        {NAV.filter((item) => !(["/admin", "/model-studio", "/label-studio"].includes(item.href)) || isAdmin).map((item) => (
           <Link key={item.href} href={item.href} className={`nav ${pathname.startsWith(item.href) ? "active" : ""}`}>
             <span>{item.icon}</span><span className="nav-label">{t(item.label)}</span>
           </Link>

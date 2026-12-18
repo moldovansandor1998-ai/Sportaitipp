@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["ffmpeg-static"],
   outputFileTracingIncludes: {
     "/api/nureta/video-prompt": ["./node_modules/ffmpeg-static/ffmpeg"],
+    "/api/label-studio": ["./node_modules/ffmpeg-static/ffmpeg"],
     "/api/jobs/*": ["./node_modules/ffmpeg-static/ffmpeg"],
     "/api/webhooks/provider/*": ["./node_modules/ffmpeg-static/ffmpeg"],
   },
