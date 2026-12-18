@@ -38,6 +38,7 @@ const requestSchema=z.discriminatedUnion("action",[
   z.object({action:z.literal("refresh"),project:uuid,scene:uuid}),
   z.object({action:z.literal("submitApprovedLipSync"),video:uuid,audio:uuid,confirmed:z.literal(true)}),
   z.object({action:z.literal("refreshApprovedLipSync")}),
+  z.object({action:z.literal("checkApprovedLipSyncBalance")}),
   z.object({action:z.literal("render"),project:uuid,vertical:z.boolean()}),
 ]);
 class StudioError extends Error { constructor(message:string, readonly status=400){super(message);} }
@@ -189,6 +190,15 @@ export async function POST(req:NextRequest){
         throw e;
       }
       return json({ok:true});
+    }
+    if(x.action==="checkApprovedLipSyncBalance"){
+      if(!waveKey()) fail("A StartAI WaveSpeed-kulcsa nincs beállítva.",503);
+      const r=await fetch(`${wave}/balance`,{headers:{Authorization:`Bearer ${waveKey()}`},signal:AbortSignal.timeout(10000),cache:"no-store"});
+      if(!r.ok)return json({ok:false,providerHttpStatus:r.status});
+      const raw=await r.json();
+      const amount=raw?.data?.balance;
+      if(typeof amount!=="number"||!Number.isFinite(amount))return json({ok:false,providerHttpStatus:r.status});
+      return json({ok:true,sufficient:amount>=7.875,belowAutoRefillThreshold:amount<5});
     }
     if(x.action==="refreshApprovedLipSync"){
       const {studio}=await read(u.id);

@@ -46,6 +46,7 @@ export default function Studio(){
     catch(e){setError(e instanceof Error?e.message:"A művelet nem sikerült.");await load().catch(()=>{});}
     finally{setBusy("");}
   };
+  const [syncBalance,setSyncBalance]=useState("");
   const send=(body:Record<string,unknown>)=>action("Mentés…",()=>api(body));
   const form=(e:FormEvent<HTMLFormElement>,fn:(f:FormData)=>void)=>{e.preventDefault();fn(new FormData(e.currentTarget));};
   const upload=(kind:AssetKind,file:File,then:(id:string)=>Promise<unknown>)=>action("Feltöltés…",async()=>{
@@ -143,6 +144,11 @@ export default function Studio(){
         </>}
         {studio.lipSync&&<p role="status">{jobStates[studio.lipSync.state]}. Egy beküldés engedélyezett; nincs automatikus újrapróbálkozás.</p>}
         {studio.lipSync?.state==="queued"&&button("Szájszinkron állapotának frissítése",()=>void send({action:"refreshApprovedLipSync"}))}
+        {studio.lipSync?.state==="failed"&&button("WaveSpeed-egyenleg ellenőrzése",()=>void action("Egyenleg ellenőrzése…",async()=>{
+          const r=await api({action:"checkApprovedLipSyncBalance"});
+          setSyncBalance(r.ok?(r.sufficient?"Az ellenőrzött kulcshoz tartozó egyenleg fedezi a feladat díját.":r.belowAutoRefillThreshold?"Az egyenleg 5 USD alatt van.":"Az egyenleg legalább 5 USD, de nem fedezi a feladat díját."):`A WaveSpeed egyenleglekérdezése nem sikerült (HTTP ${r.providerHttpStatus}).`);
+        }),!wave)}
+        {syncBalance&&<p role="status">{syncBalance}</p>}
         {studio.lipSync?.output&&button("Szinkronizált MP4 megnyitása",()=>void open(studio.lipSync!.output!))}
       </section>
     </div>}
