@@ -2,7 +2,7 @@ import { isInternalOwner, isInternalPath } from "@/lib/security/internalAccess";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED_PREFIXES = ["/generate", "/model-studio", "/x-comments", "/dashboard", "/characters", "/gallery", "/jobs", "/settings", "/calendar", "/tools", "/content", "/projects", "/plans", "/admin"];
+const PROTECTED_PREFIXES = ["/generate", "/label-studio", "/model-studio", "/x-comments", "/dashboard", "/characters", "/gallery", "/jobs", "/settings", "/calendar", "/tools", "/content", "/projects", "/plans", "/admin"];
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
